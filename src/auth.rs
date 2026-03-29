@@ -107,20 +107,26 @@ pub async fn setup(config: &Config) -> Result<()> {
 
 /// Load the refresh token from keychain and exchange it for a fresh access token.
 pub async fn get_access_token(config: &Config) -> Result<String> {
+    tracing::info!("Loading refresh token from keychain for {}", config.imap_user);
     let entry = keyring_entry(&config.imap_user)?;
     let refresh_token_str = entry
         .get_password()
         .map_err(|e| anyhow::anyhow!("no refresh token in keychain for {}: {e} — run `courier setup` first", config.imap_user))?;
+    tracing::info!("Refresh token loaded ({} bytes)", refresh_token_str.len());
 
     let client = make_client!(config);
-    let http_client = reqwest::Client::new();
+    let http_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?;
 
+    tracing::info!("Exchanging refresh token at {}", TOKEN_URL);
     let token_result = client
         .exchange_refresh_token(&RefreshToken::new(refresh_token_str))
         .request_async(&http_client)
         .await
         .map_err(|e| anyhow::anyhow!("failed to refresh access token: {e} — you may need to re-run `courier setup`"))?;
 
+    tracing::info!("Access token obtained successfully");
     Ok(token_result.access_token().secret().clone())
 }
 

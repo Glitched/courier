@@ -27,12 +27,15 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let file_appender = tracing_appender::rolling::never("/tmp", "courier.log");
+    let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive(tracing::Level::INFO.into()),
+                .add_directive(tracing::Level::DEBUG.into()),
         )
-        .with_writer(std::io::stderr)
+        .with_writer(non_blocking)
         .with_ansi(false)
         .init();
 

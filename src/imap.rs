@@ -29,7 +29,13 @@ impl XOAuth2 {
 impl async_imap::Authenticator for XOAuth2 {
     type Response = String;
 
-    fn process(&mut self, _challenge: &[u8]) -> Self::Response {
+    fn process(&mut self, challenge: &[u8]) -> Self::Response {
+        if !challenge.is_empty() {
+            tracing::warn!(
+                "XOAUTH2 challenge received: {}",
+                String::from_utf8_lossy(challenge)
+            );
+        }
         std::mem::take(&mut self.response)
     }
 }
@@ -37,15 +43,23 @@ impl async_imap::Authenticator for XOAuth2 {
 async fn connect(config: &Config) -> Result<ImapSession> {
     let access_token = auth::get_access_token(config).await?;
 
+    tracing::info!("Connecting TCP to {}:{}", config.imap_host, config.imap_port);
     let tcp = TcpStream::connect((config.imap_host.as_str(), config.imap_port)).await?;
+    tracing::info!("TCP connected, starting TLS handshake");
     let tls_connector = native_tls::TlsConnector::new()?;
     let tls_connector = tokio_native_tls::TlsConnector::from(tls_connector);
     let tls_stream = tls_connector
         .connect(&config.imap_host, tcp)
         .await
         .context("TLS handshake failed")?;
+    tracing::info!("TLS connected, reading server greeting");
 
-    let client = async_imap::Client::new(tls_stream);
+    let mut client = async_imap::Client::new(tls_stream);
+    let _greeting = client
+        .read_response()
+        .await?
+        .context("no server greeting")?;
+    tracing::info!("Server greeting received, authenticating XOAUTH2");
 
     let authenticator = XOAuth2::new(&config.imap_user, &access_token);
 
@@ -55,6 +69,7 @@ async fn connect(config: &Config) -> Result<ImapSession> {
         .map_err(|(err, _client)| err)
         .context("IMAP XOAUTH2 authentication failed — try running `courier setup`")?;
 
+    tracing::info!("IMAP authenticated as {}", config.imap_user);
     Ok(session)
 }
 
@@ -135,10 +150,12 @@ async fn run_idle_loop(
     last_uid: &mut Option<u32>,
 ) -> Result<()> {
     let mut session = connect(config).await?;
+    tracing::info!("Selecting mailbox {}", config.imap_mailbox);
     session
         .select(&config.imap_mailbox)
         .await
         .context("SELECT mailbox failed")?;
+    tracing::info!("Mailbox selected");
 
     if last_uid.is_none() {
         *last_uid = get_initial_uid(&mut session).await?;
@@ -148,6 +165,7 @@ async fn run_idle_loop(
     let idle_timeout = Duration::from_secs(config.imap_idle_timeout_secs);
 
     loop {
+        tracing::info!("Entering IDLE (timeout {}s)", config.imap_idle_timeout_secs);
         let mut idle_handle = session.idle();
         idle_handle.init().await.context("IDLE init failed")?;
 
@@ -159,12 +177,12 @@ async fn run_idle_loop(
         match idle_result {
             IdleResponse::NewData(data) => {
                 let text = format!("{:?}", data);
-                if text.contains("EXISTS") {
-                    fetch_and_notify_new(&mut session, peer, last_uid, config).await?;
-                }
+                tracing::info!("IDLE woke: {}", text);
+                // Check for new messages on any IDLE wake, not just EXISTS
+                fetch_and_notify_new(&mut session, peer, last_uid, config).await?;
             }
             IdleResponse::Timeout => {
-                tracing::debug!("IDLE timeout, re-entering");
+                tracing::info!("IDLE timeout, re-entering");
             }
             IdleResponse::ManualInterrupt => {
                 tracing::info!("IDLE manually interrupted, exiting");
