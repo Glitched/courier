@@ -25,19 +25,53 @@ enum Commands {
     Check,
 }
 
+fn init_logging() {
+    use tracing_subscriber::EnvFilter;
+
+    if std::env::var("COURIER_LOG").is_ok() {
+        // File logging enabled via COURIER_LOG=<path> or COURIER_LOG=1 (defaults to /tmp/courier.log)
+        let log_path = match std::env::var("COURIER_LOG").unwrap().as_str() {
+            "1" | "true" => "/tmp/courier.log".to_string(),
+            path => path.to_string(),
+        };
+
+        let parent = std::path::Path::new(&log_path)
+            .parent()
+            .unwrap_or(std::path::Path::new("/tmp"));
+        let filename = std::path::Path::new(&log_path)
+            .file_name()
+            .unwrap_or(std::ffi::OsStr::new("courier.log"));
+
+        let file_appender = tracing_appender::rolling::never(parent, filename);
+        let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
+
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                EnvFilter::from_default_env()
+                    .add_directive(tracing::Level::DEBUG.into()),
+            )
+            .with_writer(non_blocking)
+            .with_ansi(false)
+            .init();
+
+        // Leak the guard so it lives for the program's lifetime
+        std::mem::forget(_guard);
+    } else {
+        // Default: log to stderr at WARN level (quiet for MCP subprocess use)
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                EnvFilter::from_default_env()
+                    .add_directive(tracing::Level::WARN.into()),
+            )
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .init();
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let file_appender = tracing_appender::rolling::never("/tmp", "courier.log");
-    let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
-
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive(tracing::Level::DEBUG.into()),
-        )
-        .with_writer(non_blocking)
-        .with_ansi(false)
-        .init();
+    init_logging();
 
     let config = Arc::new(config::Config::load()?);
     let cli = Cli::parse();
@@ -50,7 +84,6 @@ async fn main() -> anyhow::Result<()> {
             imap::check(&config).await?;
         }
         None => {
-            // Default: run as MCP server (spawned by Claude Code)
             let server = mcp::CourierServer::new(config);
             let service = server
                 .serve(rmcp::transport::io::stdio())

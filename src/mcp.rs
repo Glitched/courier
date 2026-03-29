@@ -9,6 +9,8 @@ use rmcp::service::{Peer, RoleServer, ServiceError};
 use crate::config::Config;
 use crate::email::ParsedEmail;
 
+/// MCP server that declares the `claude/channel` capability and emits
+/// email notifications into the Claude Code session.
 #[derive(Clone)]
 pub struct CourierServer {
     pub config: Arc<Config>,
@@ -78,7 +80,7 @@ mod tests {
             imap_idle_timeout_secs: 300,
             google_client_id: "test-id".into(),
             google_client_secret: "test-secret".into(),
-            sender_allowlist: crate::filter::SenderAllowlist::empty(),
+            sender_allowlist: crate::filter::SenderAllowlist::from_list(&["*".into()]),
         }))
     }
 

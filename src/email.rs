@@ -1,16 +1,22 @@
 use chrono::{DateTime, Utc};
 
+/// A parsed email with the fields needed for channel notifications.
 pub struct ParsedEmail {
-    pub uid: u32,
+    /// Sender in `Name <email>` or `email` format.
     pub from: String,
+    /// Email subject line.
     pub subject: String,
+    /// RFC 2822 Message-ID header.
     pub message_id: String,
+    /// Parsed date, if present and valid.
     pub date: Option<DateTime<Utc>>,
+    /// Plain text body (or HTML with tags stripped).
     pub body_text: String,
 }
 
 impl ParsedEmail {
-    pub fn parse(raw: &[u8], uid: u32) -> anyhow::Result<Self> {
+    /// Parse a raw RFC 2822 email into a `ParsedEmail`.
+    pub fn parse(raw: &[u8]) -> anyhow::Result<Self> {
         let message = mail_parser::MessageParser::default()
             .parse(raw)
             .ok_or_else(|| anyhow::anyhow!("failed to parse email"))?;
@@ -55,7 +61,6 @@ impl ParsedEmail {
         });
 
         Ok(Self {
-            uid,
             from,
             subject,
             message_id,
@@ -64,6 +69,7 @@ impl ParsedEmail {
         })
     }
 
+    /// Format the email for the channel notification body.
     pub fn formatted_content(&self) -> String {
         format!(
             "From: {}\nSubject: {}\n\n{}",
@@ -71,6 +77,7 @@ impl ParsedEmail {
         )
     }
 
+    /// Return the date as an ISO 8601 string, or empty if not available.
     pub fn date_iso8601(&self) -> String {
         self.date
             .map(|d| d.to_rfc3339())
@@ -113,12 +120,11 @@ mod tests {
     #[test]
     fn parse_complete_email() {
         let raw = make_raw_email("Alice <alice@example.com>", "Hello", "Hi there!");
-        let parsed = ParsedEmail::parse(&raw, 42).unwrap();
+        let parsed = ParsedEmail::parse(&raw).unwrap();
 
         assert_eq!(parsed.from, "Alice <alice@example.com>");
         assert_eq!(parsed.subject, "Hello");
         assert_eq!(parsed.message_id, "test123@example.com");
-        assert_eq!(parsed.uid, 42);
         assert!(parsed.body_text.contains("Hi there!"));
         assert!(parsed.date.is_some());
     }
@@ -126,7 +132,7 @@ mod tests {
     #[test]
     fn parse_email_address_only() {
         let raw = make_raw_email("bob@example.com", "Test", "body");
-        let parsed = ParsedEmail::parse(&raw, 1).unwrap();
+        let parsed = ParsedEmail::parse(&raw).unwrap();
 
         assert_eq!(parsed.from, "bob@example.com");
     }
@@ -137,7 +143,7 @@ mod tests {
                      Date: Mon, 29 Mar 2026 14:30:00 +0000\r\n\
                      \r\n\
                      body text";
-        let parsed = ParsedEmail::parse(raw, 1).unwrap();
+        let parsed = ParsedEmail::parse(raw).unwrap();
 
         assert_eq!(parsed.subject, "(no subject)");
     }
@@ -149,7 +155,7 @@ mod tests {
                      Content-Type: text/html; charset=utf-8\r\n\
                      \r\n\
                      <html><body><p>Hello <b>world</b></p></body></html>";
-        let parsed = ParsedEmail::parse(raw, 1).unwrap();
+        let parsed = ParsedEmail::parse(raw).unwrap();
 
         assert!(parsed.body_text.contains("Hello"));
         assert!(parsed.body_text.contains("world"));
@@ -159,7 +165,7 @@ mod tests {
     #[test]
     fn formatted_content_structure() {
         let raw = make_raw_email("alice@example.com", "Test Subject", "Body here");
-        let parsed = ParsedEmail::parse(&raw, 1).unwrap();
+        let parsed = ParsedEmail::parse(&raw).unwrap();
         let content = parsed.formatted_content();
 
         assert!(content.starts_with("From: alice@example.com\nSubject: Test Subject\n\n"));
@@ -169,7 +175,7 @@ mod tests {
     #[test]
     fn date_iso8601_some() {
         let raw = make_raw_email("test@example.com", "Test", "body");
-        let parsed = ParsedEmail::parse(&raw, 1).unwrap();
+        let parsed = ParsedEmail::parse(&raw).unwrap();
 
         let iso = parsed.date_iso8601();
         assert!(iso.contains("2026"), "expected year 2026 in {iso}");
@@ -181,7 +187,7 @@ mod tests {
                      Subject: No Date\r\n\
                      \r\n\
                      body";
-        let parsed = ParsedEmail::parse(raw, 1).unwrap();
+        let parsed = ParsedEmail::parse(raw).unwrap();
 
         assert_eq!(parsed.date_iso8601(), "");
     }

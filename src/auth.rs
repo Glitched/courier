@@ -11,7 +11,7 @@ use crate::config::Config;
 const KEYRING_SERVICE: &str = "courier";
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
-const REDIRECT_PORT: u16 = 8354;
+const REDIRECT_PORTS: &[u16] = &[8354, 8355, 8356, 8357, 8358];
 const GMAIL_SCOPE: &str = "https://mail.google.com/";
 
 fn keyring_entry(user: &str) -> Result<keyring::Entry> {
@@ -19,21 +19,28 @@ fn keyring_entry(user: &str) -> Result<keyring::Entry> {
 }
 
 macro_rules! make_client {
-    ($config:expr) => {
+    ($config:expr, $port:expr) => {
         oauth2::basic::BasicClient::new(ClientId::new($config.google_client_id.clone()))
             .set_client_secret(ClientSecret::new($config.google_client_secret.clone()))
             .set_auth_uri(AuthUrl::new(AUTH_URL.into())?)
             .set_token_uri(TokenUrl::new(TOKEN_URL.into())?)
             .set_redirect_uri(RedirectUrl::new(format!(
-                "http://127.0.0.1:{REDIRECT_PORT}/callback"
+                "http://127.0.0.1:{}/callback",
+                $port
             ))?)
     };
 }
 
-/// Run the interactive OAuth2 setup flow. Opens a browser and stores the
-/// refresh token in the system keychain.
+/// Run the interactive OAuth2 setup flow.
+///
+/// Opens a browser for Google authorization, listens for the callback on a
+/// local port, exchanges the code for tokens, and stores the refresh token
+/// in the system keychain.
 pub async fn setup(config: &Config) -> Result<()> {
-    let client = make_client!(config);
+    // Find an available port for the redirect
+    let (listener, port) = bind_redirect_listener().await?;
+
+    let client = make_client!(config, port);
     let http_client = reqwest::Client::new();
 
     let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
@@ -48,19 +55,14 @@ pub async fn setup(config: &Config) -> Result<()> {
 
     eprintln!("Opening browser for Google authorization...");
     open::that(auth_url.as_str()).context("failed to open browser")?;
-
-    // Listen for the OAuth callback
-    let listener = TcpListener::bind(format!("127.0.0.1:{REDIRECT_PORT}")).await?;
-    eprintln!("Waiting for authorization on port {REDIRECT_PORT}...");
+    eprintln!("Waiting for authorization on port {port}...");
 
     let (mut stream, _) = listener.accept().await?;
 
-    // Read the HTTP request
     let mut buf = vec![0u8; 4096];
     let n = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await?;
     let request = String::from_utf8_lossy(&buf[..n]);
 
-    // Extract the authorization code from the query string
     let code = request
         .lines()
         .next()
@@ -74,13 +76,30 @@ pub async fn setup(config: &Config) -> Result<()> {
         })
         .context("no authorization code in callback")?;
 
-    // Send a response to the browser
     let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
-        <html><body><h2>Courier authorized!</h2><p>You can close this tab.</p></body></html>";
+<!DOCTYPE html>\
+<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<title>Courier</title>\
+<style>\
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;\
+display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;\
+background:#f8f9fa;color:#1a1a2e}\
+.card{text-align:center;background:#fff;border-radius:16px;padding:48px 40px;\
+box-shadow:0 4px 24px rgba(0,0,0,.08);max-width:420px}\
+.icon{font-size:48px;margin-bottom:16px}\
+h1{font-size:24px;margin:0 0 8px;font-weight:600}\
+p{color:#6b7280;margin:0;line-height:1.5}\
+.hint{margin-top:24px;font-size:13px;color:#9ca3af}\
+</style></head>\
+<body><div class=\"card\">\
+<div class=\"icon\">&#9993;&#65039;</div>\
+<h1>Courier authorized!</h1>\
+<p>Your Gmail account is connected.<br>You can close this tab.</p>\
+<p class=\"hint\">Return to your terminal to continue.</p>\
+</div></body></html>";
     stream.write_all(response.as_bytes()).await?;
     drop(stream);
 
-    // Exchange the code for tokens
     let token_result = client
         .exchange_code(AuthorizationCode::new(code))
         .set_pkce_verifier(pkce_verifier)
@@ -92,7 +111,6 @@ pub async fn setup(config: &Config) -> Result<()> {
         .refresh_token()
         .context("no refresh token returned — make sure prompt=consent is set")?;
 
-    // Store refresh token in keychain
     let entry = keyring_entry(&config.imap_user)?;
     entry
         .set_password(refresh_token.secret())
@@ -109,12 +127,18 @@ pub async fn setup(config: &Config) -> Result<()> {
 pub async fn get_access_token(config: &Config) -> Result<String> {
     tracing::info!("Loading refresh token from keychain for {}", config.imap_user);
     let entry = keyring_entry(&config.imap_user)?;
-    let refresh_token_str = entry
-        .get_password()
-        .map_err(|e| anyhow::anyhow!("no refresh token in keychain for {}: {e} — run `courier setup` first", config.imap_user))?;
+    let refresh_token_str = entry.get_password().map_err(|e| {
+        anyhow::anyhow!(
+            "no refresh token in keychain for {}: {e}\n\
+             Run `courier setup` to authorize with Google.",
+            config.imap_user
+        )
+    })?;
     tracing::info!("Refresh token loaded ({} bytes)", refresh_token_str.len());
 
-    let client = make_client!(config);
+    // Use port 0 here — we're not listening, just need a valid redirect URI
+    // for the client config. The token refresh endpoint doesn't use it.
+    let client = make_client!(config, REDIRECT_PORTS[0]);
     let http_client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()?;
@@ -124,7 +148,12 @@ pub async fn get_access_token(config: &Config) -> Result<String> {
         .exchange_refresh_token(&RefreshToken::new(refresh_token_str))
         .request_async(&http_client)
         .await
-        .map_err(|e| anyhow::anyhow!("failed to refresh access token: {e} — you may need to re-run `courier setup`"))?;
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "failed to refresh access token: {e}\n\
+                 Your refresh token may have expired. Run `courier setup` to re-authorize."
+            )
+        })?;
 
     tracing::info!("Access token obtained successfully");
     Ok(token_result.access_token().secret().clone())
@@ -133,6 +162,20 @@ pub async fn get_access_token(config: &Config) -> Result<String> {
 /// Build the XOAUTH2 SASL string for IMAP authentication.
 pub fn xoauth2_string(user: &str, access_token: &str) -> String {
     format!("user={user}\x01auth=Bearer {access_token}\x01\x01")
+}
+
+/// Try to bind to one of the redirect ports, returning the first that works.
+async fn bind_redirect_listener() -> Result<(TcpListener, u16)> {
+    for &port in REDIRECT_PORTS {
+        match TcpListener::bind(format!("127.0.0.1:{port}")).await {
+            Ok(listener) => return Ok((listener, port)),
+            Err(_) => continue,
+        }
+    }
+    anyhow::bail!(
+        "could not bind to any redirect port ({:?}) — are they all in use?",
+        REDIRECT_PORTS
+    )
 }
 
 #[cfg(test)]
@@ -152,7 +195,6 @@ mod tests {
     fn xoauth2_has_correct_separators() {
         let result = xoauth2_string("a", "b");
         let bytes = result.as_bytes();
-        // Should have exactly two \x01 separators plus a trailing \x01
         assert_eq!(bytes.iter().filter(|&&b| b == 0x01).count(), 3);
         assert_eq!(*bytes.last().unwrap(), 0x01);
     }

@@ -1,0 +1,28 @@
+# Courier configuration
+# Copy to ~/.config/courier/config.toml
+
+# Gmail address to monitor
+imap_user = "you@gmail.com"
+
+# Google OAuth2 credentials (from https://console.cloud.google.com/apis/credentials)
+# Application type: "Desktop app"
+google_client_id = "YOUR_CLIENT_ID.apps.googleusercontent.com"
+google_client_secret = "GOCSPX-YOUR_CLIENT_SECRET"
+
+# Sender allowlist — only emails from these senders are forwarded to Claude.
+# This is REQUIRED. Without it, anyone who emails you could inject text into Claude's context.
+#
+# Entries can be:
+#   "alice@example.com"  — exact email match
+#   "@example.com"       — any sender at that domain
+#   "*"                  — allow all senders (not recommended)
+sender_allowlist = [
+    "colleague@company.com",
+    "@trusted-domain.com",
+]
+
+# Optional settings (defaults shown)
+# imap_host = "imap.gmail.com"
+# imap_port = 993
+# imap_mailbox = "INBOX"
+# imap_idle_timeout_secs = 300

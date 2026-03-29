@@ -109,7 +109,7 @@ async fn fetch_and_notify_new(
 
         for msg in &messages {
             if let Some(body) = msg.body() {
-                match ParsedEmail::parse(body, uid) {
+                match ParsedEmail::parse(body) {
                     Ok(parsed) => {
                         if !config.sender_allowlist.is_empty()
                             && !config.sender_allowlist.is_allowed(&parsed.from)

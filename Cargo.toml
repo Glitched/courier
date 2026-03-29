@@ -2,6 +2,9 @@
 name = "courier"
 version = "0.1.0"
 edition = "2024"
+description = "IMAP IDLE email channel for Claude Code — push emails into your session in real time"
+license = "MIT"
+repository = "https://github.com/Glitched/courier"
 
 [dependencies]
 rmcp = { version = "1.3", features = ["server", "transport-io"] }
