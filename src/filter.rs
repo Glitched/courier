@@ -65,13 +65,13 @@ impl SenderAllowlist {
 
         let addr = extract_email(from).to_lowercase();
 
-        if self.emails.iter().any(|e| *e == addr) {
+        if self.emails.contains(&addr) {
             return true;
         }
 
         if let Some(at_pos) = addr.rfind('@') {
             let domain = &addr[at_pos..];
-            if self.domains.iter().any(|d| *d == domain) {
+            if self.domains.contains(&domain.to_string()) {
                 return true;
             }
         }
@@ -101,10 +101,10 @@ impl std::fmt::Display for SenderAllowlist {
 
 /// Extract the bare email address from a From header value.
 fn extract_email(from: &str) -> &str {
-    if let Some(start) = from.rfind('<') {
-        if let Some(end) = from[start..].find('>') {
-            return &from[start + 1..start + end];
-        }
+    if let Some(start) = from.rfind('<')
+        && let Some(end) = from[start..].find('>')
+    {
+        return &from[start + 1..start + end];
     }
     from.trim()
 }
