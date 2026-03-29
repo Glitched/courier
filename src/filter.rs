@@ -80,6 +80,25 @@ impl SenderAllowlist {
     }
 }
 
+impl std::fmt::Display for SenderAllowlist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.allow_all {
+            return write!(f, "* (all senders)");
+        }
+        let entries: Vec<&str> = self
+            .emails
+            .iter()
+            .map(|s| s.as_str())
+            .chain(self.domains.iter().map(|s| s.as_str()))
+            .collect();
+        if entries.is_empty() {
+            write!(f, "(empty)")
+        } else {
+            write!(f, "{}", entries.join(", "))
+        }
+    }
+}
+
 /// Extract the bare email address from a From header value.
 fn extract_email(from: &str) -> &str {
     if let Some(start) = from.rfind('<') {

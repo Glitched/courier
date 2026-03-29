@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rmcp::model::{
-    CustomNotification, ServerCapabilities, ServerInfo, ServerNotification, Implementation,
+    CustomNotification, Implementation, ServerCapabilities, ServerInfo, ServerNotification,
 };
 use rmcp::service::{Peer, RoleServer, ServiceError};
 
@@ -36,10 +36,7 @@ impl rmcp::handler::server::ServerHandler for CourierServer {
             .build();
 
         ServerInfo::new(capabilities)
-            .with_server_info(Implementation::new(
-                "courier",
-                env!("CARGO_PKG_VERSION"),
-            ))
+            .with_server_info(Implementation::new("courier", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Courier monitors your email inbox via IMAP IDLE. \
                  When new emails arrive, they appear as <channel source=\"courier\"> events \

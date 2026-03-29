@@ -58,7 +58,7 @@ impl Config {
     /// Environment variables take precedence over the config file.
     /// Returns an error if required fields are missing or invalid.
     pub fn load() -> anyhow::Result<Self> {
-        let file = Self::load_file();
+        let file = Self::load_file()?;
         let path = config_path();
 
         let imap_user = env::var("IMAP_USER")
@@ -130,14 +130,13 @@ impl Config {
         })
     }
 
-    fn load_file() -> ConfigFile {
+    fn load_file() -> anyhow::Result<ConfigFile> {
         let path = config_path();
         match std::fs::read_to_string(&path) {
-            Ok(contents) => toml::from_str(&contents).unwrap_or_else(|e| {
-                eprintln!("Warning: failed to parse {}: {e}", path.display());
-                ConfigFile::default()
-            }),
-            Err(_) => ConfigFile::default(),
+            Ok(contents) => toml::from_str(&contents)
+                .map_err(|e| anyhow::anyhow!("failed to parse {}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ConfigFile::default()),
+            Err(e) => Err(anyhow::anyhow!("failed to read {}: {e}", path.display())),
         }
     }
 }

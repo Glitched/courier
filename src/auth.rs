@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use oauth2::{
-    AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, PkceCodeChallenge,
-    RedirectUrl, RefreshToken, Scope, TokenResponse, TokenUrl,
+    AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, PkceCodeChallenge, RedirectUrl,
+    RefreshToken, Scope, TokenResponse, TokenUrl,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -125,7 +125,10 @@ p{color:#6b7280;margin:0;line-height:1.5}\
 
 /// Load the refresh token from keychain and exchange it for a fresh access token.
 pub async fn get_access_token(config: &Config) -> Result<String> {
-    tracing::info!("Loading refresh token from keychain for {}", config.imap_user);
+    tracing::info!(
+        "Loading refresh token from keychain for {}",
+        config.imap_user
+    );
     let entry = keyring_entry(&config.imap_user)?;
     let refresh_token_str = entry.get_password().map_err(|e| {
         anyhow::anyhow!(

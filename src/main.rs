@@ -47,21 +47,21 @@ fn init_logging() {
 
         tracing_subscriber::fmt()
             .with_env_filter(
-                EnvFilter::from_default_env()
-                    .add_directive(tracing::Level::DEBUG.into()),
+                EnvFilter::from_default_env().add_directive(tracing::Level::DEBUG.into()),
             )
             .with_writer(non_blocking)
             .with_ansi(false)
             .init();
 
-        // Leak the guard so it lives for the program's lifetime
+        // The guard must outlive the program for the background writer thread to
+        // flush remaining logs. Since init_logging() returns before main() exits,
+        // we intentionally leak it to keep the writer alive.
         std::mem::forget(_guard);
     } else {
         // Default: log to stderr at WARN level (quiet for MCP subprocess use)
         tracing_subscriber::fmt()
             .with_env_filter(
-                EnvFilter::from_default_env()
-                    .add_directive(tracing::Level::WARN.into()),
+                EnvFilter::from_default_env().add_directive(tracing::Level::WARN.into()),
             )
             .with_writer(std::io::stderr)
             .with_ansi(false)

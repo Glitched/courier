@@ -32,15 +32,9 @@ impl ParsedEmail {
             })
             .unwrap_or_else(|| "unknown".into());
 
-        let subject = message
-            .subject()
-            .unwrap_or("(no subject)")
-            .to_string();
+        let subject = message.subject().unwrap_or("(no subject)").to_string();
 
-        let message_id = message
-            .message_id()
-            .unwrap_or("")
-            .to_string();
+        let message_id = message.message_id().unwrap_or("").to_string();
 
         let body_text = message
             .body_text(0)
@@ -49,15 +43,9 @@ impl ParsedEmail {
             .unwrap_or_default();
 
         let date = message.date().and_then(|d| {
-            chrono::NaiveDateTime::parse_from_str(
-                &format!(
-                    "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                    d.year, d.month, d.day, d.hour, d.minute, d.second
-                ),
-                "%Y-%m-%d %H:%M:%S",
-            )
-            .ok()
-            .map(|naive| naive.and_utc())
+            chrono::NaiveDate::from_ymd_opt(d.year as i32, d.month as u32, d.day as u32)
+                .and_then(|date| date.and_hms_opt(d.hour as u32, d.minute as u32, d.second as u32))
+                .map(|naive| naive.and_utc())
         });
 
         Ok(Self {
@@ -79,21 +67,57 @@ impl ParsedEmail {
 
     /// Return the date as an ISO 8601 string, or empty if not available.
     pub fn date_iso8601(&self) -> String {
-        self.date
-            .map(|d| d.to_rfc3339())
-            .unwrap_or_default()
+        self.date.map(|d| d.to_rfc3339()).unwrap_or_default()
     }
 }
 
+/// Strip HTML tags from text, skipping content inside `<script>` and `<style>` blocks.
 fn strip_html_tags(html: &str) -> String {
     let mut result = String::with_capacity(html.len());
     let mut in_tag = false;
+    let mut skip_depth: Option<&str> = None;
+    let mut tag_name = String::new();
+
     for ch in html.chars() {
+        if let Some(end_tag) = skip_depth {
+            // Inside a <script> or <style> block — scan for the closing tag
+            if ch == '<' {
+                in_tag = true;
+                tag_name.clear();
+            } else if ch == '>' && in_tag {
+                in_tag = false;
+                if tag_name.eq_ignore_ascii_case(end_tag) {
+                    skip_depth = None;
+                }
+                tag_name.clear();
+            } else if in_tag {
+                tag_name.push(ch);
+            }
+            continue;
+        }
+
         match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => result.push(ch),
-            _ => {}
+            '<' => {
+                in_tag = true;
+                tag_name.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let name = tag_name.trim().to_lowercase();
+                if name == "script" {
+                    skip_depth = Some("/script");
+                } else if name == "style" {
+                    skip_depth = Some("/style");
+                }
+                tag_name.clear();
+            }
+            _ if in_tag => {
+                // Only capture the tag name (stop at space for attributes)
+                if !ch.is_whitespace() && tag_name.chars().all(|c| !c.is_whitespace()) {
+                    tag_name.push(ch);
+                }
+            }
+            _ => result.push(ch),
         }
     }
     result
@@ -218,5 +242,21 @@ mod tests {
     #[test]
     fn strip_html_empty() {
         assert_eq!(strip_html_tags(""), "");
+    }
+
+    #[test]
+    fn strip_html_script_content_removed() {
+        assert_eq!(
+            strip_html_tags("before<script>alert('xss')</script>after"),
+            "beforeafter"
+        );
+    }
+
+    #[test]
+    fn strip_html_style_content_removed() {
+        assert_eq!(
+            strip_html_tags("text<style>.hidden{display:none}</style>more"),
+            "textmore"
+        );
     }
 }

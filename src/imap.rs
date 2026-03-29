@@ -43,7 +43,11 @@ impl async_imap::Authenticator for XOAuth2 {
 async fn connect(config: &Config) -> Result<ImapSession> {
     let access_token = auth::get_access_token(config).await?;
 
-    tracing::info!("Connecting TCP to {}:{}", config.imap_host, config.imap_port);
+    tracing::info!(
+        "Connecting TCP to {}:{}",
+        config.imap_host,
+        config.imap_port
+    );
     let tcp = TcpStream::connect((config.imap_host.as_str(), config.imap_port)).await?;
     tracing::info!("TCP connected, starting TLS handshake");
     let tls_connector = native_tls::TlsConnector::new()?;
@@ -74,7 +78,10 @@ async fn connect(config: &Config) -> Result<ImapSession> {
 }
 
 async fn get_initial_uid(session: &mut ImapSession) -> Result<Option<u32>> {
-    let uids = session.uid_search("ALL").await.context("UID SEARCH failed")?;
+    let uids = session
+        .uid_search("ALL")
+        .await
+        .context("UID SEARCH failed")?;
     Ok(uids.into_iter().max())
 }
 
@@ -206,20 +213,14 @@ pub async fn check(config: &Config) -> Result<()> {
     let mailbox = session.select(&config.imap_mailbox).await?;
     eprintln!(
         "Mailbox {}: {} messages, {} recent",
-        config.imap_mailbox,
-        mailbox.exists,
-        mailbox.recent
+        config.imap_mailbox, mailbox.exists, mailbox.recent
     );
 
     let uids = session.uid_search("ALL").await?;
     let max_uid = uids.iter().max();
     eprintln!("Highest UID: {:?}", max_uid);
 
-    if !config.sender_allowlist.is_empty() {
-        eprintln!("Sender allowlist is configured");
-    } else {
-        eprintln!("WARNING: No sender allowlist configured — all emails will be forwarded");
-    }
+    eprintln!("Sender allowlist: {}", config.sender_allowlist);
 
     session.logout().await?;
     eprintln!("Connection OK!");
